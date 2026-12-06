@@ -3,7 +3,6 @@ package es.oposicionapp.c1tai.biblioteca;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -16,7 +15,6 @@ import org.springframework.web.server.ResponseStatusException;
 import es.oposicionapp.c1tai.importacion.ImportacionCsvService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class PlanTaiService {
@@ -30,38 +28,7 @@ public class PlanTaiService {
 	@Transactional(readOnly = true)
 	public JsonNode datos(String nombre) {
 		if (!java.util.Set.of("questions.json","topics.json","generated_questions.json","official_exams.json","historical_exams.json","historical_mobile.json","materiales_estudio.json","documentary_audit.json").contains(nombre)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		JsonNode raw = json("data/" + nombre);
-		if (!nombre.equals("questions.json")) return raw;
-		Map<String, ObjectNode> source = new HashMap<>();
-		for (JsonNode q : raw) source.put(q.path("id").asString(), (ObjectNode) q);
-		var result = JSON.createArrayNode();
-		jdbc.query("""
-			select q.*,f.datos->>'id_banco' as banco,s.datos->'seccion'->>'kind' as clase
-			from c1_tai.csv_pregunta q join c1_tai.csv_fila f on f.id=q.fila_id
-			join c1_tai.csv_seccion s on s.id=q.seccion_id order by f.numero
-			""", rs -> {
-			ObjectNode original = source.get(rs.getString("banco"));
-			if (original == null) throw new IllegalStateException("Pregunta sin metadatos originales.");
-			ObjectNode q = original.deepCopy();
-			q.put("question", rs.getString("enunciado"));
-			q.set("options", JSON.readTree(rs.getString("opciones")));
-			String key = rs.getString("clave");
-			if (key == null) q.putNull("answer"); else q.put("answer", "ABCD".indexOf(key));
-			if (rs.getString("clase") != null) q.put("kind", rs.getString("clase"));
-			String status = rs.getString("estado_plantilla");
-			boolean annulled = rs.getBoolean("anulada");
-			if (annulled) { q.put("status", "ANULADA"); q.put("answer_status", "ANULADA"); }
-			else if (status.toLowerCase().contains("provisional")) q.put("answer_status", "PROVISIONAL");
-			else if (key == null) q.put("answer_status", "SIN_PLANTILLA");
-			q.put("oposicionapp_id", rs.getString("id"));
-			q.put("answer_source", status + " · trazabilidad conservada en OposicionApp");
-			if (key != null && !original.path("answer").isNull() && original.path("answer").asInt() != "ABCD".indexOf(key)) {
-				q.put("historical_warning", "La clave ha sido corregida por la plantilla. La explicación original permanece pendiente de revisión y puede referirse a la clave anterior. " + original.path("historical_warning").asString(""));
-				q.put("explanation_verified", false);
-			}
-			result.add(q);
-		});
-		return result;
+		return json("data/" + nombre);
 	}
 
 	private JsonNode json(String path) {
